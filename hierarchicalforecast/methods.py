@@ -2080,11 +2080,11 @@ class ERM(HReconciler):
                 lambda_reg = self.lambda_reg
 
             beta = _lasso(X, z, lambda_reg, max_iters=1000, tol=1e-4)
-            P = beta.reshape(S.shape).T
+            P = beta.reshape(n_bottom, n_hiers)
         elif self.method == "reg_bu":
             X = np.kron(S, y_hat_insample.T)
-            Pbu = np.zeros_like(S)
-            Pbu[idx_bottom] = S[idx_bottom]
+            Pbu = np.zeros((n_bottom, n_hiers), dtype=S.dtype)
+            Pbu[:, idx_bottom] = S[idx_bottom]
             z = y_insample.reshape(-1) - X @ Pbu.reshape(-1)
 
             if self.lambda_reg is None:
@@ -2094,7 +2094,7 @@ class ERM(HReconciler):
 
             beta = _lasso(X, z, lambda_reg, max_iters=1000, tol=1e-4)
             P = beta + Pbu.reshape(-1)
-            P = P.reshape(S.shape).T
+            P = P.reshape(n_bottom, n_hiers)
         else:
             raise ValueError(f"Unknown reconciliation method {self.method}")
 

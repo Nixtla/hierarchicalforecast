@@ -512,6 +512,60 @@ def test_erm_forecast_recovery(hierarchical_data):
     np.testing.assert_allclose(result, data.S @ data.y_hat_bottom)
 
 
+@pytest.mark.parametrize("method", ["reg", "reg_bu"])
+def test_erm_regularized_matches_closed_at_zero_lambda(method):
+    """Test ERM reg and reg_bu match closed-form P when lambda_reg=0."""
+    S = np.array(
+        [
+            [1.0, 1.0, 1.0],
+            [1.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+    rng = np.random.default_rng(0)
+    h = 20
+    y_hat_insample = rng.normal(size=(5, h))
+    P_true = np.array(
+        [
+            [0.2, 0.3, 0.5, -0.1, 0.0],
+            [0.1, -0.2, 0.0, 0.8, 0.1],
+            [0.3, 0.0, -0.1, 0.1, 0.7],
+        ]
+    )
+    y_insample = S @ P_true @ y_hat_insample
+    y_hat = rng.normal(size=(5, h))
+
+    erm_closed = ERM(method="closed").fit(
+        S=S, y_hat=y_hat, y_insample=y_insample, y_hat_insample=y_hat_insample
+    )
+    erm_reg = ERM(method=method, lambda_reg=0.0).fit(
+        S=S, y_hat=y_hat, y_insample=y_insample, y_hat_insample=y_hat_insample
+    )
+
+    np.testing.assert_allclose(erm_reg.P, erm_closed.P, atol=1e-2)
+    np.testing.assert_allclose(S @ erm_reg.P @ y_hat_insample, y_insample, atol=1e-2)
+
+
+def test_erm_reg_bu_recovers_bottom_up_when_bottom_forecasts_exact():
+    """Test ERM reg_bu shrinks toward P_BU in (n_bottom, n_hiers) layout."""
+    S = np.array([[1.0, 1.0], [1.0, 0.0], [0.0, 1.0]])
+    P_bu = np.array([[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    rng = np.random.default_rng(1)
+    h = 12
+    y_hat_insample = rng.normal(loc=5.0, scale=2.0, size=(3, h))
+    # Bottom-level forecasts are exact, top-level forecast is biased
+    y_insample = S @ P_bu @ y_hat_insample
+    y_hat = rng.normal(loc=5.0, scale=2.0, size=(3, h))
+
+    erm = ERM(method="reg_bu", lambda_reg=1e-2).fit(
+        S=S, y_hat=y_hat, y_insample=y_insample, y_hat_insample=y_hat_insample
+    )
+
+    np.testing.assert_allclose(erm.P, P_bu, atol=1e-10)
+
+
 @pytest.fixture
 def interval_reconciler_args(hierarchical_data):
     """Fixture providing reconciler arguments for interval tests."""
