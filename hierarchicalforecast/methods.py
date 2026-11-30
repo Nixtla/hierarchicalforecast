@@ -1731,23 +1731,34 @@ class MinTraceSparse(MinTrace):
                 f"min_trace ({self.method}) needs covariance matrix to be positive definite (not nan)."
             )
 
-        M = sparse.spdiags(np.reciprocal(W_diag), 0, W_diag.size, W_diag.size)
-        R = sparse.csr_matrix(S.T @ M)
+        precision = np.reciprocal(W_diag)
+        R = S.T.multiply(precision).tocsr()
 
-        # The implementation of P acting on a vector:
+        # Solve the weighted normal equations without forming S.T @ W^-1 @ S.
+        # Its diagonal is cheap to compute from the nonzeros of S, even when
+        # the normal matrix itself is dense. Reuse both operators across horizons.
+        A = sparse.linalg.LinearOperator(
+            (n_bottom, n_bottom), matvec=lambda v: R @ (S @ v), dtype=R.dtype
+        )
+        diagonal = np.asarray(S.power(2).T @ precision).ravel()
+        if np.any(diagonal <= 0):
+            raise ValueError("The summing matrix has an empty bottom-level column.")
+        inv_diagonal = np.reciprocal(diagonal)
+        preconditioner = sparse.linalg.LinearOperator(
+            A.shape, matvec=lambda v: inv_diagonal * v.ravel(), dtype=R.dtype
+        )
+
         def get_P_action(y):
             b = R @ y
-
-            A = sparse.linalg.LinearOperator(
-                (b.size, b.size), matvec=lambda v: R @ (S @ v)
-            )
-
-            x_tilde, exit_code = sparse.linalg.bicgstab(A, b, atol=1e-5)
-
+            x_tilde, info = sparse.linalg.cg(A, b.ravel(), M=preconditioner, atol=0.0)
+            if info != 0:
+                raise RuntimeError(
+                    f"MinTraceSparse ({self.method}) did not converge (CG info={info})."
+                )
             return x_tilde
 
         P = sparse.linalg.LinearOperator(
-            (S.shape[1], y_hat.shape[0]), matvec=get_P_action
+            (n_bottom, y_hat.shape[0]), matvec=get_P_action, dtype=R.dtype
         )
         W = sparse.spdiags(W_diag, 0, W_diag.size, W_diag.size)
 
