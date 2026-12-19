@@ -576,11 +576,19 @@ class Bootstrap:
 
         # removing nas from residuals
         residuals = residuals[:, np.isnan(residuals).sum(axis=0) == 0]
-        sample_idx = np.arange(residuals.shape[1] - h)
+        if residuals.shape[1] < h:
+            raise ValueError(
+                f"Insufficient non-NaN in-sample residuals ({residuals.shape[1]}) "
+                f"for forecast horizon ({h})."
+            )
+        sample_idx = np.arange(residuals.shape[1] - h + 1)
         rng = np.random.default_rng(self.seed)
         samples_idx = rng.choice(sample_idx, size=num_samples)
         samples = [self.y_hat + residuals[:, idx : (idx + h)] for idx in samples_idx]
-        SP = self.S @ self.P
+        if isinstance(self.P, sp.linalg.LinearOperator) and sp.issparse(self.S):
+            SP = sp.linalg.aslinearoperator(self.S) @ self.P
+        else:
+            SP = self.S @ self.P
         samples = np.apply_along_axis(lambda path: SP @ path, axis=1, arr=samples)
         samples_np = np.stack(samples)
 

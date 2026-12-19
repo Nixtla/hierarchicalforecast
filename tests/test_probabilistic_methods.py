@@ -6,7 +6,7 @@ import pytest
 import scipy.sparse as sp
 
 from hierarchicalforecast.core import HierarchicalReconciliation
-from hierarchicalforecast.methods import BottomUp
+from hierarchicalforecast.methods import BottomUp, MinTrace, MinTraceSparse
 from hierarchicalforecast.probabilistic_methods import (
     PERMBU,
     Bootstrap,
@@ -1092,4 +1092,99 @@ class TestConformal:
         with pytest.raises(ValueError) as exc_info:
             conformal.get_samples(num_samples=-5)
         assert "positive integer" in str(exc_info.value)
+
+
+class TestBootstrapEdgeCases:
+    """Regression tests for Bootstrap with sparse LinearOperators and window bounds."""
+
+    @pytest.mark.parametrize("method", ["ols", "wls_struct"])
+    def test_bootstrap_with_mintrace_sparse_linear_operator(self, test_data, method):
+        """Bootstrap must work when S is sparse and P is a LinearOperator (MinTraceSparse)."""
+        S_dense = test_data["S"]
+        S_sparse = sp.csr_matrix(S_dense)
+        kwargs = dict(
+            y_hat=test_data["y_hat_base"],
+            y_insample=test_data["y_base"],
+            y_hat_insample=test_data["y_hat_base_insample"],
+            level=[80, 95],
+            intervals_method="bootstrap",
+            num_samples=20,
+            seed=42,
+        )
+
+        dense_res = MinTrace(method=method).fit_predict(S=S_dense, **kwargs)
+        sparse_res = MinTraceSparse(method=method).fit_predict(S=S_sparse, **kwargs)
+
+        assert sparse_res["quantiles"].shape == dense_res["quantiles"].shape
+        np.testing.assert_allclose(
+            sparse_res["quantiles"], dense_res["quantiles"], atol=1e-4
+        )
+
+    def test_bootstrap_exact_horizon_length_residuals(self, test_data):
+        """Bootstrap should succeed when there are exactly h non-NaN residual columns."""
+        S = test_data["S"]
+        P, _ = BottomUp()._get_PW_matrices(S=S)
+        h = test_data["h"]
+        y_in = test_data["y_base"][:, -h:]
+        y_hat_in = test_data["y_hat_base_insample"][:, -h:]
+        y_hat = test_data["y_hat_base"]
+
+        sampler = Bootstrap(
+            S=S,
+            P=P,
+            y_hat=y_hat,
+            y_insample=y_in,
+            y_hat_insample=y_hat_in,
+            num_samples=5,
+            seed=0,
+        )
+        samples = sampler.get_samples(num_samples=5)
+
+        expected_path = (S @ P) @ (y_hat + (y_in - y_hat_in))
+        assert samples.shape == (S.shape[0], h, 5)
+        for k in range(5):
+            np.testing.assert_allclose(samples[:, :, k], expected_path)
+
+    def test_bootstrap_samples_final_residual_window(self, test_data):
+        """Bootstrap should include the trailing length-h residual block."""
+        S = test_data["S"]
+        P, _ = BottomUp()._get_PW_matrices(S=S)
+        h = 2
+        y_hat = np.zeros((S.shape[0], h))
+        y_in = np.array([[0.0, 0.0, 100.0]] * S.shape[0])
+        y_hat_in = np.zeros_like(y_in)
+
+        sampler = Bootstrap(
+            S=S,
+            P=P,
+            y_hat=y_hat,
+            y_insample=y_in,
+            y_hat_insample=y_hat_in,
+            num_samples=50,
+            seed=0,
+        )
+        samples = sampler.get_samples(num_samples=50)
+
+        # Window starting at index 1 has residual 100.0 at horizon step 1.
+        assert np.any(samples[-1, 1, :] == 100.0)
+
+    def test_bootstrap_insufficient_residuals_raises_clear_error(self, test_data):
+        """Bootstrap should raise a descriptive ValueError when clean residuals < h."""
+        S = test_data["S"]
+        P, _ = BottomUp()._get_PW_matrices(S=S)
+        h = test_data["h"]
+        y_in = test_data["y_base"][:, : h - 1]
+        y_hat_in = np.zeros_like(y_in)
+
+        sampler = Bootstrap(
+            S=S,
+            P=P,
+            y_hat=test_data["y_hat_base"],
+            y_insample=y_in,
+            y_hat_insample=y_hat_in,
+            num_samples=5,
+            seed=0,
+        )
+        with pytest.raises(ValueError, match="Insufficient non-NaN in-sample residuals"):
+            sampler.get_samples(num_samples=5)
 
