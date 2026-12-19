@@ -34,6 +34,14 @@ def test_mintrace_sparse_matches_weighted_least_squares_at_small_scales(method):
     np.testing.assert_allclose(result[:, 1:], (summing @ bottom)[:, 1:], atol=1e-8)
 
 
+def test_mintrace_sparse_weighted_integer_summing_matrix():
+    # Squaring the first weight in int8 would overflow.
+    summing = sparse.csr_matrix([[20], [1]], dtype=np.int8)
+    y_hat = np.array([[1.0], [2.0]])
+    result = MinTraceSparse("ols").fit_predict(summing, y_hat)["mean"]
+    np.testing.assert_allclose(result, np.array([[20.0], [1.0]]) * (22 / 401))
+
+
 def test_mintrace_sparse_reports_failed_solves(monkeypatch):
     def did_not_converge(operator, rhs, **kwargs):
         return np.zeros_like(rhs), 5

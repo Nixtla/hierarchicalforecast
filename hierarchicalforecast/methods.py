@@ -1740,7 +1740,7 @@ class MinTraceSparse(MinTrace):
         A = sparse.linalg.LinearOperator(
             (n_bottom, n_bottom), matvec=lambda v: R @ (S @ v), dtype=R.dtype
         )
-        diagonal = np.asarray(S.power(2).T @ precision).ravel()
+        diagonal = np.asarray(R.multiply(S.T).sum(axis=1)).ravel()
         if np.any(diagonal <= 0):
             raise ValueError("The summing matrix has an empty bottom-level column.")
         inv_diagonal = np.reciprocal(diagonal)
