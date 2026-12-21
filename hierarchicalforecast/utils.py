@@ -280,6 +280,10 @@ def aggregate(
                     )  # Update the agg_dict with the new naming structure
                     exog_var_names.append(f"{key}_{func}")
 
+    # Derive temporal tags and matrix columns from the same chronological order.
+    if temporal_agg:
+        df_nw = df_nw.sort(time_col)
+
     # compute aggregations and tags
     spec = sorted(spec, key=len)
 
@@ -306,13 +310,12 @@ def aggregate(
         )
         # For temporal aggregation, we need to keep the time column
         if temporal_agg:
+            # Capture the window order before grouping the output by series.
+            tags[level_name] = Y_level[_id_col].unique(maintain_order=True).to_numpy()
             Y_level = Y_level.sort(by=[id_col, time_col])
             Y_level = Y_level.unique(
                 subset=level + [group_col], maintain_order=temporal_agg, keep="last"
             ).select([_id_col, group_col, time_col, *target_cols] + exog_var_names)
-            tags[level_name] = (
-                Y_level[_id_col].unique(maintain_order=temporal_agg).to_numpy()
-            )
         else:
             Y_level = Y_level.unique(
                 subset=level + [group_col], maintain_order=temporal_agg, keep="last"
@@ -337,8 +340,8 @@ def aggregate(
                 nw.concat_str(
                     [nw.col(col) for col in bottom], separator=level_sep
                 ).alias(_id_col)
-            )
-            .unique(subset=[_id_col], maintain_order=temporal_agg, keep="last")[_id_col]
+            )[_id_col]
+            .unique(maintain_order=True)
             .to_numpy()
         )
         categories = list([v for k, v in tags.items() if k != level_name])
@@ -410,7 +413,9 @@ def aggregate_temporal(
         time_col (str, optional): Column that identifies each timestep, its values can be timestamps or integers. Default is 'ds'.
         id_time_col (str, optional): Column that will identify each timestep after aggregation. Default is 'temporal_id'.
         target_cols (Sequence[str], optional): List of columns that contain the targets to aggregate. Default is ('y',).
-        aggregation_type (str, optional): If 'local' the aggregation will be performed on the timestamps of each timeseries independently. If 'global' the aggregation will be performed on the unique timestamps of all timeseries. Default is 'local'.
+        aggregation_type (str, optional): 'local' counts timestamps independently for each series.
+            'global' uses the sorted union of timestamps so that all series share the same windows,
+            even when a series starts later or has gaps. Default is 'local'.
 
     Returns:
         tuple[FrameT, FrameT, dict]: Y_df, S_df, tags
@@ -430,12 +435,11 @@ def aggregate_temporal(
             nw.col(time_col).cum_count().over([id_col]).alias(f"{time_col}_count")
         )
     elif aggregation_type == "global":
-        unique_ts = df_nw.select(nw.col(time_col)).unique(maintain_order=True)
+        unique_ts = df_nw.select(nw.col(time_col)).unique().sort(time_col)
         unique_ts = unique_ts.with_columns(
             nw.col(time_col).cum_count().alias(f"{time_col}_count")
         )
         df_nw = df_nw.join(unique_ts, on=[time_col], how="left")
-        df_nw = df_nw.sort(by=[id_col, time_col])
     else:
         raise ValueError("aggregation_type must be either 'local' or 'global'.")
     df_nw = nw.maybe_reset_index(df_nw)
