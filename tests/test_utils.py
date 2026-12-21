@@ -374,6 +374,42 @@ def test_cross_temporal_tags():
         np.testing.assert_array_equal(value, tags_ct_check[key])
 
 
+@pytest.mark.parametrize("backend", [pd, pl], ids=["pandas", "polars"])
+@pytest.mark.parametrize("sparse_s", [False, True])
+@pytest.mark.parametrize("short_id", ["A", "Z"])
+@pytest.mark.parametrize(
+    "mode, expected_short", [("global", [10, 20]), ("local", [30])]
+)
+def test_temporal_windows_follow_time(
+    backend, sparse_s, short_id, mode, expected_short
+):
+    # The shorter series starts later and can sort before or after B.
+    df = backend.DataFrame(
+        {
+            "unique_id": [short_id, short_id, "B", "B", "B", "B"],
+            "ds": [2, 3, 1, 2, 3, 4],
+            "y": [10, 20, 1, 2, 4, 8],
+        }
+    )
+    values, matrix, tags = aggregate_temporal(
+        df, {"pair": 2, "step": 1}, aggregation_type=mode, sparse_s=sparse_s
+    )
+    if backend is pl:
+        values = values.to_pandas()
+    pairs = values[values["temporal_id"].isin(["pair-1", "pair-2"])]
+    np.testing.assert_array_equal(pairs.loc[pairs["unique_id"] == "B", "y"], [3, 12])
+    np.testing.assert_array_equal(
+        pairs.loc[pairs["unique_id"] == short_id, "y"], expected_short
+    )
+    np.testing.assert_array_equal(
+        tags["step"], ["step-1", "step-2", "step-3", "step-4"]
+    )
+
+    # Applying the matrix to B must recover its aggregates and all four steps.
+    weights = matrix.to_dense() if sparse_s else matrix.to_numpy()[:, 1:]
+    np.testing.assert_array_equal(weights @ [1, 2, 4, 8], [3, 12, 1, 2, 4, 8])
+
+
 def test_temporal_agg():
     # Test temporal aggregation with synthetic series of varying length
     freq1 = "D"
