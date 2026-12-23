@@ -1027,10 +1027,16 @@ class Conformal:
             alpha_lv = 1 - lv / 100
             n = self.n_cal
 
-            k_lo = int(np.floor((n + 1) * (alpha_lv / 2)))
-            k_hi = int(np.ceil((n + 1) * (1 - alpha_lv / 2)))
+            # Split conformal ranks (1-based) among the n calibration scores:
+            # the lower bound is the floor((n + 1) * alpha / 2)-th smallest
+            # score and the upper bound the ceil((n + 1) * (1 - alpha / 2))-th,
+            # so each tail misses with probability at most alpha / 2. Rounding
+            # guards against (n + 1) * alpha / 2 landing just off an integer
+            # (e.g. n=199, level=95 gives 5.000000000000004 in floating point).
+            k_lo = int(np.floor(round((n + 1) * (alpha_lv / 2), 8))) - 1
+            k_hi = int(np.ceil(round((n + 1) * (1 - alpha_lv / 2), 8))) - 1
             k_lo = max(0, min(k_lo, n - 1))
-            k_hi = max(0, min(k_hi - 1, n - 1))
+            k_hi = max(0, min(k_hi, n - 1))
 
             lo_bound = self.sorted_scores[:, k_lo]
             hi_bound = self.sorted_scores[:, k_hi]
