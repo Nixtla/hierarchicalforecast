@@ -945,6 +945,33 @@ class TestConformal:
         assert np.all(res["hi-90"] >= res["lo-90"])
         assert np.all(res["hi-95"] >= res["lo-95"])
 
+    def test_conformal_prediction_levels_ranks(self):
+        """Bounds are the split-conformal order statistics of the scores.
+
+        With scores 1..n and identity reconciliation, the level-L bounds must
+        be the floor((n + 1) * alpha / 2)-th and
+        ceil((n + 1) * (1 - alpha / 2))-th smallest scores. In particular the
+        lower bound for n=199, level=95 is the 5th smallest score, not the
+        6th: (n + 1) * alpha / 2 is 5.000000000000004 in floating point, and
+        the rank must not be rounded up by that error.
+        """
+        for n, level, lo, hi in [
+            (199, 95, 5.0, 195.0),
+            (99, 90, 5.0, 95.0),
+            (99, 80, 10.0, 90.0),
+        ]:
+            scores = np.arange(1, n + 1, dtype=float).reshape(1, -1)
+            conformal = Conformal(
+                S=np.eye(1),
+                P=np.eye(1),
+                y_hat=np.zeros((1, 1)),
+                y_cal=scores,
+                y_hat_cal=np.zeros((1, n)),
+            )
+            res = conformal.get_prediction_levels({}, level=[level])
+            assert res[f"lo-{level}"][0, 0] == lo
+            assert res[f"hi-{level}"][0, 0] == hi
+
     def test_conformal_insufficient_calibration(self, test_data):
         """Test that insufficient calibration observations raises ValueError."""
         cls_bottom_up = BottomUp()
