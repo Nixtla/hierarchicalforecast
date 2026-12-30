@@ -160,19 +160,6 @@ def _is_strictly_hierarchical(
     return np.all(A.sum(axis=0).A1[len(next(iter(tags.values()))) :] == 1)
 
 
-def _to_upper_hierarchy(
-    bottom_split: list[str], bottom_values: str, upper_key: str
-) -> list[str]:
-    upper_split = upper_key.split("/")
-    upper_idxs = [bottom_split.index(i) for i in upper_split]
-
-    def join_upper(bottom_value):
-        bottom_parts = bottom_value.split("/")
-        return "/".join(bottom_parts[i] for i in upper_idxs)
-
-    return [join_upper(val) for val in bottom_values]
-
-
 def aggregate(
     df: Frame,
     spec: list[list[str]],
@@ -330,28 +317,31 @@ def aggregate(
     Y_df = Y_nw.to_native()
 
     # construct S
+    bottom = spec_cols if temporal_agg else spec[-1]
+    bottom_nw = df_nw.select(
+        nw.concat_str([nw.col(col) for col in bottom], separator=level_sep).alias(
+            _id_col
+        ),
+        *[nw.col(col) for col in bottom],
+    ).unique(subset=[_id_col], maintain_order=temporal_agg, keep="last")
     if temporal_agg:
-        bottom = spec_cols
-        bottom_levels = (
-            df_nw.select(
-                nw.concat_str(
-                    [nw.col(col) for col in bottom], separator=level_sep
-                ).alias(_id_col)
-            )
-            .unique(subset=[_id_col], maintain_order=temporal_agg, keep="last")[_id_col]
-            .to_numpy()
-        )
         categories = list([v for k, v in tags.items() if k != level_name])
-        categories += [bottom_levels]
+        categories += [bottom_nw[_id_col].to_numpy()]
     else:
-        bottom = spec[-1]
-        bottom_levels = tags[level_name]
+        bottom_nw = bottom_nw.sort(by=_id_col)
         categories = list(tags.values())
+    bottom_levels = categories[-1]
 
     S = np.empty((len(bottom_levels), len(spec)), dtype=object)
 
+    # Build the upper ids from the columns. Splitting the bottom ids is not safe,
+    # because the values can contain the separator.
     for j, levels in enumerate(spec[:-1]):
-        S[:, j] = _to_upper_hierarchy(bottom, bottom_levels, level_sep.join(levels))
+        S[:, j] = bottom_nw.select(
+            nw.concat_str([nw.col(col) for col in levels], separator=level_sep).alias(
+                _id_col
+            )
+        )[_id_col].to_numpy()
     S[:, -1] = bottom_levels
 
     encoder = OneHotEncoder(
