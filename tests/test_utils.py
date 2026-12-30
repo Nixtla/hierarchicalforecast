@@ -291,6 +291,29 @@ def test_other_simple_case(df_for_other_cases):
         np.testing.assert_array_equal(actual, expected_tags[k])
 
 
+@pytest.mark.parametrize("sparse_s", [False, True])
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_separator_in_values(backend, sparse_s):
+    df = pd.DataFrame(
+        {
+            "category": ["Tea", "Tea/Coffee", "Tea/Coffee", "N/A"],
+            "store": ["S1", "S1", "S2", "S1"],
+            "ds": pd.Timestamp("2024-01-01"),
+            "y": [1.0, 10.0, 100.0, 1000.0],
+        }
+    )
+    if backend == "polars":
+        df = pl.from_pandas(df)
+    Y_df, S_df, _ = aggregate(
+        df, [["category"], ["category", "store"]], sparse_s=sparse_s
+    )
+
+    S = S_df.to_dense() if sparse_s else S_df[S_df.columns[1:]].to_numpy()
+    y = Y_df["y"].to_numpy()
+    # every series must be the sum of its bottom series
+    np.testing.assert_allclose(S @ y[-S.shape[1] :], y)
+
+
 def test_future_make_df(df_for_other_cases):
     df = df_for_other_cases
     # Test make_future_dataframe
